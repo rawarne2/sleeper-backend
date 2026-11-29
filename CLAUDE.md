@@ -86,7 +86,7 @@ KTC TEP level mapping: the frontend resolves `bonus_rec_te` to the nearest KTC b
 
 Sleeper projections (`services/valuations/sources/sleeper_proj.py`): `proj_week` = current-week PPR projection, `proj_ros` = sum of weekly PPR projections from the current week through 18 (one request per remaining week, offense/K/DEF only). The week comes from `league_settings["current_week"]` (maintenance resolves it once and passes it to every projection source) or Sleeper's NFL state; the source raises rather than silently projecting week 1.
 
-KTC scraping reads the player JSON from the page's `<script id="ktc-players">` tag (falls back to the legacy inline `var playersArray = [...]`); unranked players (null `rank`) sort last.
+KTC scraping reads the player JSON from the page's `<script id="ktc-players">` tag or the legacy inline `var playersArray = [...]`; when that is empty (KTC now loads players client-side) it fetches `/{dynasty|fantasy}-rankings/player-pool?v=<playersVersion>&sr=2` with a same-origin `Referer` (required, else 403). Unranked players (null `rank`) sort last.
 
 ## Conventions to follow
 

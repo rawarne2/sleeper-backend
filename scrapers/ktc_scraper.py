@@ -4,6 +4,7 @@ import re
 import time
 from datetime import datetime, UTC
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 import requests
 
@@ -20,6 +21,8 @@ from utils.helpers import setup_logging
 
 logger = setup_logging(__name__)
 
+KTC_PLAYER_POOL_SCHEMA_REV = '2'
+
 
 class KTCScraper:
     """
@@ -30,7 +33,7 @@ class KTCScraper:
     """
 
     @staticmethod
-    def fetch_ktc_page(url: str) -> Optional[requests.Response]:
+    def fetch_ktc_page(url: str, headers: Optional[Dict[str, str]] = None) -> Optional[requests.Response]:
         """Fetch a page from KTC website with error handling."""
         try:
             timeout_s = float(os.getenv('KTC_FETCH_TIMEOUT_SECONDS', '120'))
@@ -43,7 +46,7 @@ class KTCScraper:
         last_error: Optional[Exception] = None
         for attempt in range(retries + 1):
             try:
-                response = requests.get(url, timeout=timeout_s)
+                response = requests.get(url, headers=headers, timeout=timeout_s)
                 response.raise_for_status()
                 return response
             except requests.RequestException as e:
@@ -80,6 +83,32 @@ class KTCScraper:
         except (json.JSONDecodeError, AttributeError) as e:
             logger.error("Error parsing playersArray: %s", e)
             return []
+
+    @staticmethod
+    def extract_players_version(html_content: str) -> Optional[str]:
+        """The page's ``playersVersion`` global, which names the current player-pool dataset."""
+        match = re.search(r"var playersVersion = '([^']*)'", html_content)
+        return match.group(1) if match else None
+
+    @staticmethod
+    def player_pool_url(page_url: str, version: Optional[str]) -> str:
+        """Pool endpoint the rankings page loads players from (``/dynasty-rankings/player-pool``)."""
+        base = page_url.split('?', 1)[0].rstrip('/') + '/player-pool'
+        return f"{base}?v={quote(version)}&sr={KTC_PLAYER_POOL_SCHEMA_REV}" if version else base
+
+    @staticmethod
+    def fetch_player_pool(page_url: str, html_content: str) -> List[Dict[str, Any]]:
+        """Fetch the player pool the page loads client-side; KTC requires a same-origin Referer."""
+        url = KTCScraper.player_pool_url(page_url, KTCScraper.extract_players_version(html_content))
+        response = KTCScraper.fetch_ktc_page(url, headers={'Referer': page_url})
+        if not response:
+            return []
+        try:
+            pool = response.json()
+        except ValueError as e:
+            logger.error("KTC player pool was not JSON (%s): %s", url, e)
+            return []
+        return pool if isinstance(pool, list) else []
 
     @staticmethod
     def _format_trend(trend_value: int) -> str:
@@ -282,6 +311,8 @@ class KTCScraper:
                 return []
 
             players_array = KTCScraper.extract_players_array(response.text)
+            if not players_array:
+                players_array = KTCScraper.fetch_player_pool(url, response.text)
             if not players_array:
                 logger.warning("No players found in playersArray")
                 return []
